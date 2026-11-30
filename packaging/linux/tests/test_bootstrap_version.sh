@@ -9,6 +9,7 @@ case "$TEST_DIR" in
   *) echo "Unexpected test directory: $TEST_DIR" >&2; exit 1 ;;
 esac
 trap 'rm -rf "$TEST_DIR"' EXIT
+unset DISPLAY WAYLAND_DISPLAY
 
 mkdir -p "$TEST_DIR/scripts" "$TEST_DIR/shared" \
   "$TEST_DIR/runtime/bin" "$TEST_DIR/runtime/envs/easyrob/bin"
@@ -22,12 +23,16 @@ cat >"$TEST_DIR/scripts/install_easyrob.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' install >>"$EASYROB_TEST_EVENTS"
 sleep "${EASYROB_TEST_INSTALL_DELAY:-0}"
+if [[ "${EASYROB_TEST_INSTALL_FAIL:-0}" == "1" ]]; then
+  exit 17
+fi
 mkdir -p "$(dirname "$EASYROB_INSTALLED_VERSION_FILE")"
 cp "$EASYROB_VERSION_FILE" "$EASYROB_INSTALLED_VERSION_FILE"
 EOF
 cat >"$TEST_DIR/scripts/launch_easyrob.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' launch >>"$EASYROB_TEST_EVENTS"
+test ! -d "$EASYROB_INSTALL_ROOT/cache/launch.lock"
 EOF
 chmod +x "$TEST_DIR/scripts/"*.sh
 
@@ -39,13 +44,13 @@ export EASYROB_INSTALLED_VERSION_FILE="$TEST_DIR/runtime/cache/installed-version
 export EASYROB_TEST_EVENTS="$TEST_DIR/events"
 
 bash "$BOOTSTRAP_SCRIPT"
-if [[ "$(cat "$EASYROB_TEST_EVENTS")" != "install" ]]; then
-  echo "A runtime without a version marker was launched instead of installed." >&2
+if [[ "$(cat "$EASYROB_TEST_EVENTS")" != $'install\nlaunch' ]]; then
+  echo "First setup did not install and launch in a single invocation." >&2
   exit 1
 fi
 
 bash "$BOOTSTRAP_SCRIPT"
-if [[ "$(cat "$EASYROB_TEST_EVENTS")" != $'install\nlaunch' ]]; then
+if [[ "$(cat "$EASYROB_TEST_EVENTS")" != $'install\nlaunch\nlaunch' ]]; then
   echo "An up-to-date runtime was not launched." >&2
   exit 1
 fi
@@ -60,8 +65,29 @@ while [[ ! -f "$TEST_DIR/runtime/cache/launch.lock/pid" ]]; do
 done
 bash "$BOOTSTRAP_SCRIPT"
 wait "$first_bootstrap_pid"
-if [[ "$(cat "$EASYROB_TEST_EVENTS")" != "install" ]]; then
+if [[ "$(cat "$EASYROB_TEST_EVENTS")" != $'install\nlaunch' ]]; then
   echo "Concurrent launches ran more than one installation." >&2
+  exit 1
+fi
+
+: >"$EASYROB_TEST_EVENTS"
+printf '%s\n' '2.3.0' >"$EASYROB_VERSION_FILE"
+EASYROB_TEST_INSTALL_DELAY=0 EASYROB_TEST_INSTALL_FAIL=1 bash "$BOOTSTRAP_SCRIPT"
+if [[ "$(cat "$EASYROB_TEST_EVENTS")" != $'install\nlaunch' ]]; then
+  echo "A failed upgrade did not fall back to the previously installed runtime." >&2
+  exit 1
+fi
+if [[ "$(cat "$EASYROB_INSTALLED_VERSION_FILE")" != '2.2.1' ]]; then
+  echo "A failed upgrade changed the installed version." >&2
+  exit 1
+fi
+
+: >"$EASYROB_TEST_EVENTS"
+printf '%s\n' '2.2.1' >"$EASYROB_VERSION_FILE"
+ln -s missing "$TEST_DIR/runtime/envs/current"
+EASYROB_TEST_INSTALL_DELAY=0 EASYROB_TEST_INSTALL_FAIL=1 bash "$BOOTSTRAP_SCRIPT"
+if [[ "$(cat "$EASYROB_TEST_EVENTS")" != $'install\nlaunch' ]]; then
+  echo "A broken active link hid the working legacy runtime." >&2
   exit 1
 fi
 

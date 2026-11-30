@@ -9,6 +9,11 @@ param(
     [string]$EnvFile,
 
     [Parameter(Mandatory = $true)]
+    [string]$ExpectedVersion,
+
+    [Parameter(Mandatory = $true)]
+    [string]$RuntimeValidator,
+
     [string]$RobertWheel,
 
     [Parameter(Mandatory = $true)]
@@ -29,7 +34,6 @@ $envPythonw = Join-Path $envPrefix 'pythonw.exe'
 $easyrobExe = Join-Path $envPrefix 'Scripts\easyrob.exe'
 $sharedEnvFile = Join-Path $StateDir 'env.yaml'
 
-$pidFile = Join-Path $StateDir 'pid.txt'
 $phaseFile = Join-Path $StateDir 'phase.txt'
 $successFile = Join-Path $StateDir 'success.flag'
 $failureFile = Join-Path $StateDir 'failure.txt'
@@ -132,7 +136,9 @@ function Invoke-LoggedProcess {
         [string]$Arguments,
         [string]$LogBaseName,
 
-        [bool]$AppendLogs = $false
+        [bool]$AppendLogs = $false,
+
+        [int]$TimeoutSeconds = 1800
     )
 
     $stdoutLog = Join-Path $logsDir "$LogBaseName.log"
@@ -152,22 +158,37 @@ function Invoke-LoggedProcess {
     $startInfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     $startInfo.Environment['PYTHONUTF8'] = '1'
     $startInfo.Environment['PYTHONIOENCODING'] = 'utf-8'
+    $startInfo.Environment['PYTHONNOUSERSITE'] = '1'
     $startInfo.Environment['PIP_DISABLE_PIP_VERSION_CHECK'] = '1'
     $startInfo.Environment['MAMBA_ROOT_PREFIX'] = $mambaRootPrefix
 
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $startInfo
-    if (-not $process.Start()) {
-        throw "Could not start $FilePath."
+    try {
+        if (-not $process.Start()) {
+            throw "Could not start $FilePath."
+        }
+
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $process.Kill() } catch [System.InvalidOperationException] {}
+            throw "The $LogBaseName command timed out after $TimeoutSeconds seconds."
+        }
+
+        # Descendants can keep redirected output open after the command exits.
+        $outputTasks = [System.Threading.Tasks.Task[]]@($stdoutTask, $stderrTask)
+        if (-not [System.Threading.Tasks.Task]::WaitAll($outputTasks, 5000)) {
+            throw "Reading output from the $LogBaseName command timed out."
+        }
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        $script:lastProcessExitCode = [int]$process.ExitCode
+    }
+    finally {
+        $process.Dispose()
     }
 
-    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
-    $stderrTask = $process.StandardError.ReadToEndAsync()
-    $process.WaitForExit()
-    $stdout = $stdoutTask.GetAwaiter().GetResult()
-    $stderr = $stderrTask.GetAwaiter().GetResult()
-    # Refresh the native process state after asynchronous stream completion.
-    $process.WaitForExit()
     $stdout = Normalize-LogText -Text $stdout
     $stderr = Normalize-LogText -Text $stderr
     if ($AppendLogs) {
@@ -179,11 +200,9 @@ function Invoke-LoggedProcess {
         [System.IO.File]::WriteAllText($stderrLog, $stderr, $script:utf8Encoding)
     }
 
-    $script:lastProcessExitCode = [int]$process.ExitCode
     $duration = (Get-Date) - $startedAt
     $script:phaseDurations[$LogBaseName] = $duration
     Append-PhaseFooter -LogBaseName $LogBaseName -Duration $duration -ExitCode $script:lastProcessExitCode
-    $process.Dispose()
 }
 
 function Copy-EnvironmentFile {
@@ -221,7 +240,6 @@ function Invoke-EnvironmentCreateWithRetry {
 try {
     $validationStartedAt = $null
     New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
-    Set-Content -LiteralPath $pidFile -Value $PID -Encoding ASCII
 
     Remove-PrivateRuntime
     if (Test-Path -LiteralPath $logsDir) {
@@ -243,16 +261,18 @@ try {
     $condaArgs = "create --prefix $quotedEnvPrefix --yes --file $quotedEnvFile"
     Invoke-EnvironmentCreateWithRetry -Arguments $condaArgs
 
-    if (-not (Test-Path -LiteralPath $RobertWheel -PathType Leaf)) {
-        throw "Bundled ROBERT wheel is missing: $RobertWheel"
-    }
-    Set-Content -LiteralPath $phaseFile -Value 'robert' -Encoding ASCII
-    Invoke-LoggedProcess `
-        -FilePath $envPython `
-        -Arguments "-m pip install --no-cache-dir `"$RobertWheel`"" `
-        -LogBaseName 'robert-install'
-    if ($script:lastProcessExitCode -ne 0) {
-        throw "Installing bundled ROBERT failed with exit code $script:lastProcessExitCode."
+    if ($RobertWheel) {
+        if (-not (Test-Path -LiteralPath $RobertWheel -PathType Leaf)) {
+            throw "Bundled ROBERT wheel is missing: $RobertWheel"
+        }
+        Set-Content -LiteralPath $phaseFile -Value 'robert' -Encoding ASCII
+        Invoke-LoggedProcess `
+            -FilePath $envPython `
+            -Arguments "-m pip install --no-cache-dir `"$RobertWheel`"" `
+            -LogBaseName 'robert-install'
+        if ($script:lastProcessExitCode -ne 0) {
+            throw "Installing bundled ROBERT failed with exit code $script:lastProcessExitCode."
+        }
     }
 
     Set-Content -LiteralPath $phaseFile -Value 'validate' -Encoding ASCII
@@ -268,10 +288,11 @@ try {
     }
     Invoke-LoggedProcess `
         -FilePath $envPython `
-        -Arguments '-c "from robert.gui_easyrob.easyrob_launcher import main"' `
-        -LogBaseName 'launcher-validation'
+        -Arguments "-I `"$RuntimeValidator`" `"$ExpectedVersion`" robert.gui_easyrob.easyrob_launcher" `
+        -LogBaseName 'launcher-validation' `
+        -TimeoutSeconds 120
     if ($script:lastProcessExitCode -ne 0) {
-        throw 'EasyRob could not import its GUI entry point.'
+        throw "EasyRob could not validate ROBERT $ExpectedVersion or its GUI entry point. See launcher-validation-error.log."
     }
 
     $script:phaseDurations['validate'] = (Get-Date) - $validationStartedAt

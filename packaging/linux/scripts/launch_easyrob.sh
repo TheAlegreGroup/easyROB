@@ -2,8 +2,10 @@
 set -euo pipefail
 
 INSTALL_ROOT="${EASYROB_INSTALL_ROOT:-${EASYROB_SYSTEM_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/easyrob}}"
-MICROMAMBA_BIN="$INSTALL_ROOT/bin/micromamba"
 ENV_PREFIX="$INSTALL_ROOT/envs/easyrob"
+if [[ -L "$INSTALL_ROOT/envs/current" && -x "$INSTALL_ROOT/envs/current/bin/python" ]]; then
+  ENV_PREFIX="$(readlink -f -- "$INSTALL_ROOT/envs/current")"
+fi
 ENV_PYTHON="$ENV_PREFIX/bin/python"
 LOG_DIR="$INSTALL_ROOT/logs"
 RUNTIME_LOG="$LOG_DIR/runtime.log"
@@ -20,7 +22,7 @@ configure_private_environment() {
   existing_path="${PATH:-}"
   export PATH="$ENV_PREFIX/bin${existing_path:+:$existing_path}"
   export LD_LIBRARY_PATH="$ENV_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  export XDG_DATA_DIRS="$ENV_PREFIX/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+  export XDG_DATA_DIRS="$ENV_PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
   export GI_TYPELIB_PATH="$ENV_PREFIX/lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
   export CONDA_PREFIX="$ENV_PREFIX"
   export CONDA_DEFAULT_ENV="easyrob"
@@ -37,6 +39,7 @@ start_opening_notice() {
       zenity --info \
         --title="EasyRob" \
         --text="EasyRob is opening..." \
+        --timeout=15 \
         --width=320 \
         --no-wrap
     ) >/dev/null 2>&1 &
@@ -46,7 +49,7 @@ start_opening_notice() {
 
   if command -v xmessage >/dev/null 2>&1; then
     (
-      xmessage -center "EasyRob is opening..."
+      xmessage -center -timeout 15 "EasyRob is opening..."
     ) >/dev/null 2>&1 &
     NOTICE_PID="$!"
   fi
@@ -78,8 +81,9 @@ trap stop_opening_notice EXIT
 
 LAUNCH_COMMAND=(
   "$ENV_PYTHON"
+  -I
   -c
   "from robert.gui_easyrob.easyrob_launcher import main; raise SystemExit(main() or 0)"
 )
 
-"${LAUNCH_COMMAND[@]}"
+"${LAUNCH_COMMAND[@]}" >> "$RUNTIME_LOG" 2>&1

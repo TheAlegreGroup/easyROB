@@ -18,41 +18,47 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from patch_robert_wheel import patch_robert_wheel
 
 
+METADATA_NAME = "robert-2.2.0.dist-info/METADATA"
+RECORD_NAME = "robert-2.2.0.dist-info/RECORD"
+WINDOW_NAME = "robert/gui_easyrob/main/window.py"
+
+
+def make_wheel(path: Path, numba_version: str, event_filter: str) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            METADATA_NAME,
+            "Metadata-Version: 2.4\nName: robert\nVersion: 2.2.0\n"
+            f"Requires-Dist: numba=={numba_version}\nRequires-Dist: shap==0.52.0\n",
+        )
+        archive.writestr(WINDOW_NAME, f"{event_filter}\n")
+        archive.writestr(RECORD_NAME, f"{METADATA_NAME},,\n{WINDOW_NAME},,\n{RECORD_NAME},,\n")
+
+
 class RobertWheelDependenciesTest(unittest.TestCase):
-    def test_bundled_wheel_can_be_patched(self) -> None:
-        asset_directory = Path(__file__).resolve().parents[2] / "shared" / "assets"
-        wheels = list(asset_directory.glob("robert-*.whl"))
-        self.assertEqual(len(wheels), 1)
+    def test_compatible_wheel_keeps_its_metadata_and_event_filter(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            wheel = Path(directory) / wheels[0].name
-            patch_robert_wheel(wheels[0], wheel)
-            with zipfile.ZipFile(wheel) as archive:
+            source_wheel = Path(directory) / "source.whl"
+            wheel = Path(directory) / "robert-2.2.0-py3-none-any.whl"
+            make_wheel(source_wheel, "0.62.1", 'if application is not None and sys.platform == "win32":')
+            patch_robert_wheel(source_wheel, wheel)
+            with zipfile.ZipFile(source_wheel) as original, zipfile.ZipFile(wheel) as archive:
                 self.assertIsNone(archive.testzip())
-                metadata_name = next(
-                    name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
-                )
-                metadata = archive.read(metadata_name)
-            self.assertIn(b"Requires-Dist: numba==0.62.1", metadata)
+                self.assertEqual(archive.read(METADATA_NAME), original.read(METADATA_NAME))
+                self.assertEqual(archive.read(WINDOW_NAME), original.read(WINDOW_NAME))
 
     def test_patches_numba_for_intel_macos_and_updates_record(self) -> None:
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             source_wheel = Path(directory) / "source.whl"
-            wheel = Path(directory) / "robert-2.2.1-py3-none-any.whl"
-            metadata_name = "robert-2.2.1.dist-info/METADATA"
-            record_name = "robert-2.2.1.dist-info/RECORD"
-            with zipfile.ZipFile(source_wheel, "w") as archive:
-                archive.writestr(
-                    metadata_name,
-                    "Metadata-Version: 2.4\nName: robert\nVersion: 2.2.1\n"
-                    "Requires-Dist: numba==0.66.0\nRequires-Dist: shap==0.52.0\n",
-                )
-                archive.writestr(record_name, f"{metadata_name},,\n{record_name},,\n")
+            wheel = Path(directory) / "robert-2.2.0-py3-none-any.whl"
+            make_wheel(source_wheel, "0.66.0", 'if application is not None and sys.platform != "linux":')
 
             patch_robert_wheel(source_wheel, wheel)
 
             with zipfile.ZipFile(wheel) as archive:
-                metadata = archive.read(metadata_name)
-                rows = list(csv.reader(io.StringIO(archive.read(record_name).decode())))
+                metadata = archive.read(METADATA_NAME)
+                window = archive.read(WINDOW_NAME)
+                rows = list(csv.reader(io.StringIO(archive.read(RECORD_NAME).decode())))
+            self.assertIn(b'sys.platform == "win32"', window)
             self.assertIn(
                 b'Requires-Dist: numba==0.62.1; sys_platform == "darwin" and platform_machine == "x86_64"',
                 metadata,
@@ -82,7 +88,7 @@ class RobertWheelDependenciesTest(unittest.TestCase):
                 ]
                 self.assertEqual(len(active), 1)
                 self.assertEqual(str(active[0].specifier), version)
-            metadata_row = next(row for row in rows if row[0] == metadata_name)
+            metadata_row = next(row for row in rows if row[0] == METADATA_NAME)
             digest = base64.urlsafe_b64encode(hashlib.sha256(metadata).digest()).rstrip(b"=").decode()
             self.assertEqual(metadata_row[1], f"sha256={digest}")
             self.assertEqual(metadata_row[2], str(len(metadata)))

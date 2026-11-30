@@ -1,0 +1,5 @@
+/dist/
+packaging/*/.build/
+/packaging/shared/assets/robert-*.whl
+__pycache__/
+*.pyc

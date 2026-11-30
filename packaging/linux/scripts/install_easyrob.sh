@@ -21,18 +21,20 @@ fi
 
 INSTALL_ROOT="${EASYROB_INSTALL_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/easyrob}"
 BIN_DIR="$INSTALL_ROOT/bin"
-ENV_PREFIX="$INSTALL_ROOT/envs/easyrob"
+ENV_ROOT="$INSTALL_ROOT/envs"
+ACTIVE_ENV="$ENV_ROOT/current"
 LOG_DIR="$INSTALL_ROOT/logs"
 SHARE_DIR="$INSTALL_ROOT/share"
 ICON_DIR="$SHARE_DIR/icons"
 CACHE_DIR="$INSTALL_ROOT/cache"
-MAMBA_ROOT_PREFIX="$INSTALL_ROOT/micromamba-root"
+export MAMBA_ROOT_PREFIX="$INSTALL_ROOT/micromamba-root"
+export PYTHONNOUSERSITE=1
 ICON_SOURCE="${EASYROB_ICON_SOURCE:-$DEFAULT_ICON_SOURCE}"
 ICON_TARGET="$ICON_DIR/easyrob.ico"
 LAUNCHER_TARGET="$BIN_DIR/easyrob"
 APPLICATIONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 DESKTOP_FILE="$APPLICATIONS_DIR/easyrob.desktop"
-INSTALLED_VERSION_FILE="$CACHE_DIR/installed-version.txt"
+INSTALL_GENERATION_FILE="${EASYROB_INSTALL_GENERATION_FILE:-/var/lib/easyrob/install-generation.txt}"
 MICROMAMBA_TARBALL_URL="${MICROMAMBA_TARBALL_URL:-https://micro.mamba.pm/api/micromamba/linux-64/latest}"
 BOOTSTRAP_MICROMAMBA="${EASYROB_BUNDLED_MICROMAMBA:-}"
 SKIP_APPLICATION_DESKTOP="${EASYROB_SKIP_APPLICATION_DESKTOP:-0}"
@@ -115,26 +117,48 @@ run_environment_create_with_retry() {
       return 1
     fi
     log "Environment creation attempt $attempt of $max_environment_create_attempts failed; retrying in $((attempt * 5)) seconds."
+    rm -rf -- "$ENV_PREFIX"
+    mkdir -- "$ENV_PREFIX"
     sleep "$((attempt * 5))"
     ((attempt++))
   done
 }
 
 TMP_DIR="$(mktemp -d)"
+ENV_PREFIX=""
+candidate_published=0
 cleanup() {
   rm -rf "$TMP_DIR"
+  if [[ "$candidate_published" == "0" && -n "$ENV_PREFIX" &&
+        "$(readlink "$ACTIVE_ENV" || true)" != "${ENV_PREFIX##*/}" ]]; then
+    rm -rf -- "$ENV_PREFIX"
+  fi
 }
 trap cleanup EXIT
 
 log "Installing EasyRob into $INSTALL_ROOT"
 log "Logs: $INSTALL_LOG"
 
-if [[ -d "$ENV_PREFIX" || -d "$BIN_DIR" ]]; then
-  log "Removing previous EasyRob runtime..."
-  rm -rf "$ENV_PREFIX" "$BIN_DIR/micromamba" "$MAMBA_ROOT_PREFIX"
+expected_version="$(tr -d '\r\n' < "$VERSION_FILE")"
+if [[ -z "$expected_version" ]]; then
+  echo "The installer does not specify the expected ROBERT version." >&2
+  exit 1
 fi
+expected_generation=""
+if [[ -f "$INSTALL_GENERATION_FILE" ]]; then
+  expected_generation="$(tr -d '\r\n' < "$INSTALL_GENERATION_FILE")"
+fi
+cp -- "$ENV_FILE" "$TMP_DIR/env.yaml"
+ENV_FILE="$TMP_DIR/env.yaml"
+mkdir -p "$ENV_ROOT"
+# Conda embeds absolute paths, so the candidate must already be at its final prefix.
+ENV_PREFIX="$(mktemp -d "$ENV_ROOT/easyrob.XXXXXXXX")"
 
-if [[ -n "$BOOTSTRAP_MICROMAMBA" && -x "$BOOTSTRAP_MICROMAMBA" ]]; then
+if [[ -n "$BOOTSTRAP_MICROMAMBA" ]]; then
+  if [[ ! -x "$BOOTSTRAP_MICROMAMBA" ]]; then
+    echo "The bundled Micromamba executable is unavailable at $BOOTSTRAP_MICROMAMBA." >&2
+    exit 1
+  fi
   log "Using bundled Micromamba bootstrap from $BOOTSTRAP_MICROMAMBA"
   install -m 0755 "$BOOTSTRAP_MICROMAMBA" "$BIN_DIR/micromamba"
 else
@@ -163,12 +187,14 @@ run_environment_create_with_retry
 shopt -s nullglob
 robert_wheels=("$ROBERT_ASSETS_DIR"/robert-*.whl)
 shopt -u nullglob
-if (( ${#robert_wheels[@]} != 1 )); then
-  echo "Expected one bundled ROBERT wheel in $ROBERT_ASSETS_DIR, found ${#robert_wheels[@]}" >&2
+if (( ${#robert_wheels[@]} > 1 )); then
+  echo "Expected at most one bundled ROBERT wheel in $ROBERT_ASSETS_DIR, found ${#robert_wheels[@]}" >&2
   exit 1
 fi
-log "Installing bundled ROBERT..."
-run_and_log "$ENV_PREFIX/bin/python" -m pip install --no-cache-dir "${robert_wheels[0]}"
+if (( ${#robert_wheels[@]} == 1 )); then
+  log "Installing bundled ROBERT..."
+  run_and_log "$ENV_PREFIX/bin/python" -m pip install --no-cache-dir "${robert_wheels[0]}"
+fi
 
 if [[ ! -x "$ENV_PREFIX/bin/python" ]]; then
   echo "EasyRob Python interpreter was not created at $ENV_PREFIX/bin/python" >&2
@@ -176,15 +202,11 @@ if [[ ! -x "$ENV_PREFIX/bin/python" ]]; then
 fi
 
 log "Validating EasyRob environment..."
-run_and_log "$ENV_PREFIX/bin/python" -c "from robert.gui_easyrob.easyrob_launcher import main"
+run_and_log "$ENV_PREFIX/bin/python" -I "$SHARED_ROOT/validate_runtime.py" "$expected_version" \
+  robert.gui_easyrob.easyrob_launcher
 
 log "Installing launcher..."
 install -m 0755 "$SCRIPT_DIR/launch_easyrob.sh" "$LAUNCHER_TARGET"
-
-if [[ -f "$VERSION_FILE" ]]; then
-  tr -d '\r\n' < "$VERSION_FILE" > "$INSTALLED_VERSION_FILE"
-  log "Installed version: $(cat "$INSTALLED_VERSION_FILE")"
-fi
 
 if [[ -f "$ICON_SOURCE" ]]; then
   log "Installing icon..."
@@ -241,7 +263,11 @@ if [[ "$SKIP_APPLICATION_DESKTOP" != "1" ]] && command -v update-desktop-databas
   run_and_log update-desktop-database "$(dirname "$DESKTOP_FILE")"
 fi
 
-log "EasyRob installation completed."
+printf '%s\n' "$expected_version" > "$ENV_PREFIX/.installed-version"
+printf '%s\n' "$expected_generation" > "$ENV_PREFIX/.installed-generation"
+ln -s "${ENV_PREFIX##*/}" "$ENV_PREFIX/.activate"
+
+log "Activating validated ROBERT $expected_version."
 log "Launcher: $LAUNCHER_TARGET"
 if [[ "$SKIP_APPLICATION_DESKTOP" != "1" ]]; then
   log "Desktop entry: $DESKTOP_FILE"
@@ -250,3 +276,15 @@ if [[ "$SKIP_DESKTOP_SHORTCUT" != "1" && -d "$DESKTOP_SHORTCUT_DIR" ]]; then
   log "Desktop shortcut: $DESKTOP_SHORTCUT_FILE"
 fi
 log "Error log: $ERROR_LOG"
+
+current_generation=""
+if [[ -f "$INSTALL_GENERATION_FILE" ]]; then
+  current_generation="$(tr -d '\r\n' < "$INSTALL_GENERATION_FILE")"
+fi
+if [[ "$expected_version" != "$(tr -d '\r\n' < "$VERSION_FILE")" ||
+      "$expected_generation" != "$current_generation" ]]; then
+  echo "The EasyRob installer changed during setup. Open EasyRob again to retry." >&2
+  exit 1
+fi
+mv -Tf -- "$ENV_PREFIX/.activate" "$ACTIVE_ENV"
+candidate_published=1

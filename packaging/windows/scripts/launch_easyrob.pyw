@@ -202,21 +202,22 @@ def suppress_console_subprocesses() -> None:
 
     original_popen = subprocess.Popen
 
-    def hidden_popen(*args, **kwargs):
-        creationflags = kwargs.get("creationflags", 0)
-        kwargs["creationflags"] = creationflags | subprocess.CREATE_NO_WINDOW
+    class HiddenPopen(original_popen):
+        def __init__(self, *args, **kwargs):
+            creationflags = kwargs.get("creationflags", 0)
+            kwargs["creationflags"] = creationflags | subprocess.CREATE_NO_WINDOW
 
-        startupinfo = kwargs.get("startupinfo")
-        if startupinfo is None:
-            startupinfo = subprocess.STARTUPINFO()
+            startupinfo = kwargs.get("startupinfo")
+            if startupinfo is None:
+                startupinfo = subprocess.STARTUPINFO()
 
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startupinfo.wShowWindow = subprocess.SW_HIDE
-        kwargs["startupinfo"] = startupinfo
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = subprocess.SW_HIDE
+            kwargs["startupinfo"] = startupinfo
 
-        return original_popen(*args, **kwargs)
+            super().__init__(*args, **kwargs)
 
-    subprocess.Popen = hidden_popen
+    subprocess.Popen = HiddenPopen
 
 
 def main() -> int:

@@ -1,17 +1,19 @@
-# EasyRob Packaging Overview
+# EasyRob and CheckML Packaging Overview
 
 This repository keeps packaging separated by operating system so the workspace stays easy to understand.
 
 ## Main rule
 
-Dependencies are shared across platforms from one place:
+One [pip requirement](../packaging/shared/requirements-robert.txt) determines
+the ROBERT version installed by both applications and the version in every
+installer filename and package metadata. Update that line after publishing
+a ROBERT release to PyPI, then run the platform build commands.
+Other dependencies are defined in the application templates.
 
 ```text
-packaging/shared/env.yaml
+packaging/shared/env_robert.yaml  # EasyRob
+packaging/shared/env_checkml.yaml # CheckML
 ```
-
-If the runtime changes, edit that file first. ROBERT is packaged separately
-from the local `robert` Conda environment into `packaging/shared/assets/`.
 
 ## Folder layout
 
@@ -19,8 +21,13 @@ from the local `robert` Conda environment into `packaging/shared/assets/`.
 EasyRob/
 |-- packaging/
 |   |-- shared/
-|   |   |-- assets/robert-<VERSION>-*.whl
-|   |   |-- env.yaml
+|   |   |-- assets/robert-<VERSION>-*.whl (test builds only)
+|   |   |-- env_robert.yaml
+|   |   |-- env_checkml.yaml
+|   |   |-- requirements-robert.txt
+|   |   |-- prepare_environment.py
+|   |   |-- render_variant.py
+|   |   |-- release_version.py
 |   |   |-- package_robert.py
 |   |   `-- README.md
 |   |-- windows/
@@ -52,16 +59,32 @@ EasyRob/
 
 ## Platform outputs
 
-- Windows: `dist/windows/easyrob-<VERSION>.exe`
-- Linux: `dist/linux/easyrob-<VERSION>.deb`
-- macOS: `dist/macos/easyrob-<VERSION>.dmg`
+- Windows: `dist/windows/easyrob-<VERSION>.exe` and `checkml-<VERSION>.exe`
+- Linux: `dist/linux/easyrob-<VERSION>.deb` and `checkml-<VERSION>.deb`
+- macOS: `dist/macos/easyrob-<VERSION>.dmg` and `checkml-<VERSION>.dmg`
+
+The build commands below produce both artifacts on their respective hosts.
+CheckML sources are rendered from the EasyRob packaging sources, so both use
+the same install and launch logic with separate application names, directories,
+shortcuts, and icons. Normal builds insert the shared PyPI pin into each staged
+environment. Explicit test builds omit the pin from the staged environments
+and bundle a local wheel whose version matches the shared requirement.
+The `dist/` directory is ignored by Git. To distribute a build, attach it to a
+GitHub release.
+
+## Reinstallation
+
+Reinstalling a Windows installer recreates its private runtime during setup.
+Reinstalling a Linux `.deb` with `sudo dpkg -i` or replacing a macOS `.app`
+recreates its private runtime on the next launch. This applies to the same
+version as well as version changes, and preserves each application's workspace.
 
 ## Build hosts
 
 Each final artifact is built on its own operating system:
 
 - Windows `.exe`: build on Windows
-- Linux `.deb`: build on Linux
+- Linux `.deb`: build on Linux, including Ubuntu in WSL using its Linux filesystem
 - macOS `.dmg`: build on macOS
 
 The repository, dependency source, and packaging structure are shared, but the final installers are not all produced from one host.
@@ -71,28 +94,28 @@ The repository, dependency source, and packaging structure are shared, but the f
 ### Windows
 
 - installer format: `.exe`
-- runtime source: `packaging/shared/env.yaml`
+- runtime sources: `env_robert.yaml` and `env_checkml.yaml`
 - build entry point: `.\packaging\windows\build.ps1`
 - build host: Windows with Inno Setup 6 or 7
-- end-user result: EasyRob appears in Start Menu, Windows Search, and optionally on the Desktop
+- end-user result: EasyRob and CheckML have separate Start Menu entries, appear in Windows Search, and can have separate Desktop shortcuts
 
 ### Linux
 
 - installer format: `.deb`
-- runtime source: `packaging/shared/env.yaml`
+- runtime sources: `env_robert.yaml` and `env_checkml.yaml`
 - build entry point: `./packaging/linux/build-deb.sh`
 - build host: Linux with `dpkg-deb`
-- end-user result: EasyRob appears in the applications menu and creates its private runtime on first launch
+- end-user result: EasyRob and CheckML have separate applications menu entries and create their own private runtimes on first launch
 
 ### macOS
 
 - current distribution format: `.dmg`
-- runtime source: `packaging/shared/env.yaml`
+- runtime sources: `env_robert.yaml` and `env_checkml.yaml`
 - build entry point: `./packaging/macos/build.sh`
 - build host: a real Mac with `rsync`, `hdiutil`, and `codesign`
 - app model: immutable bootstrap app
-- runtime location: `~/Library/Application Support/EasyRob`
-- workspace model: `~/Library/Application Support/EasyRob/workspace`
+- runtime locations: `~/Library/ApplicationSupport/EasyRob` and `~/Library/ApplicationSupport/CheckML`
+- workspace model: a separate `workspace` directory inside each runtime location
 - current status: bootstrap-app flow implemented, build and testing must happen on a real Mac
 
 ## What to change
@@ -111,7 +134,7 @@ Then update only the relevant platform folder and docs.
 
 ### If dependencies changed
 
-1. Edit `packaging/shared/env.yaml`
-2. Refresh `packaging/shared/assets/` with `package_robert.py` if ROBERT changed
+1. For a new ROBERT release, edit `packaging/shared/requirements-robert.txt`. For other dependencies, edit the affected `packaging/shared/env_*.yaml`.
+2. Refresh `packaging/shared/assets/` with `package_robert.py` for wheel-based tests
 3. Rebuild the platform installer
 4. Verify a clean installation on that platform

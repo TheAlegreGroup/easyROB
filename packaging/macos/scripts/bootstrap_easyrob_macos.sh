@@ -5,7 +5,7 @@ APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APP_BUNDLE_PATH="$(cd "$APP_ROOT/.." && pwd)"
 RESOURCES_DIR="$APP_ROOT/Resources"
 SHARED_DIR="$RESOURCES_DIR/shared"
-BOOTSTRAP_DIR="$RESOURCES_DIR/bootstrap"
+BOOTSTRAP_DIR="$APP_ROOT/Helpers"
 ARCHITECTURE_UTILS="$RESOURCES_DIR/scripts/architecture_utils.sh"
 LAUNCH_LOCK_SCRIPT="$SHARED_DIR/launch_lock.sh"
 
@@ -34,6 +34,7 @@ MAMBA_ROOT_PREFIX="$MICROMAMBA_DIR/root"
 
 VERSION_FILE="$SHARED_DIR/version.txt"
 INSTALLED_VERSION_FILE="$CACHE_DIR/installed-version.txt"
+INSTALLED_BUNDLE_ID_FILE="$CACHE_DIR/installed-bundle-id.txt"
 ENV_FILE="$SHARED_DIR/env.yaml"
 CONDA_ENV_FILE="$CACHE_DIR/env-conda.yaml"
 PIP_REQUIREMENTS_FILE="$CACHE_DIR/pip-requirements.txt"
@@ -52,18 +53,18 @@ NOTICE_PID=""
 
 migrate_legacy_support_dir() {
   if [[ -d "$LEGACY_APP_SUPPORT_DIR" && ! -e "$APP_SUPPORT_DIR" ]]; then
-    mkdir -p "$(dirname "$APP_SUPPORT_DIR")"
+    mkdir -p "$(dirname "$APP_SUPPORT_DIR")" || return 1
     mv "$LEGACY_APP_SUPPORT_DIR" "$APP_SUPPORT_DIR"
   fi
 }
 
 ensure_directories() {
-  migrate_legacy_support_dir
+  migrate_legacy_support_dir || return 1
   mkdir -p \
     "$APP_SUPPORT_DIR" \
     "$WORK_DIR" \
     "$CACHE_DIR" \
-    "$LOG_DIR"
+    "$LOG_DIR" || return 1
   mkdir -p \
     "$MICROMAMBA_DIR" \
     "$BIN_DIR"
@@ -82,7 +83,7 @@ EOF
 }
 
 write_uninstallers() {
-  cat >"$UNINSTALL_SCRIPT" <<EOF
+  cat >"$UNINSTALL_SCRIPT" <<EOF || return 1
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -188,7 +189,7 @@ show_result "EasyRob could not be fully uninstalled.\n\nCheck this log for detai
 exit 1
 EOF
 
-  cat >"$UNINSTALL_COMMAND" <<EOF
+  cat >"$UNINSTALL_COMMAND" <<EOF || return 1
 #!/usr/bin/env bash
 exec "$UNINSTALL_SCRIPT"
 EOF
@@ -290,7 +291,7 @@ configure_build_environment() {
 }
 
 run_install_command() {
-  log "Running: $*"
+  log "Running: $*" || return 1
   if ! "$@" >>"$INSTALL_LOG" 2>>"$INSTALL_ERR_LOG"; then
     log "Command failed: $*"
     return 1
@@ -321,12 +322,12 @@ macos_major_version() {
 validate_macos_version() {
   local major_version
   major_version="$(macos_major_version)"
-  if [[ -z "$major_version" ]]; then
+  if [[ ! "$major_version" =~ ^[0-9]+$ ]]; then
     echo "Could not determine macOS version." >>"$INSTALL_ERR_LOG"
     return 1
   fi
-  if [[ "$major_version" -lt 11 ]]; then
-    echo "Unsupported macOS version: $(sw_vers -productVersion 2>/dev/null || true). EasyRob requires macOS 11 or newer." >>"$INSTALL_ERR_LOG"
+  if [[ "$major_version" -lt 12 ]]; then
+    echo "Unsupported macOS version: $(sw_vers -productVersion 2>/dev/null || true). EasyRob requires macOS 12 or newer." >>"$INSTALL_ERR_LOG"
     return 1
   fi
 }
@@ -341,9 +342,15 @@ require_file() {
 }
 
 prepare_split_env_files() {
-  rm -f "$CONDA_ENV_FILE" "$PIP_REQUIREMENTS_FILE"
+  rm -f "$CONDA_ENV_FILE" "$PIP_REQUIREMENTS_FILE" || return 1
   awk '
     BEGIN { in_pip = 0 }
+    { sub(/\r$/, "") }
+    /^dependencies:[ \t]*$/ {
+      print $0 >> conda_file
+      print "  - python.app" >> conda_file
+      next
+    }
     /^  - pip:$/ { in_pip = 1; next }
     {
       if (in_pip) {
@@ -355,7 +362,8 @@ prepare_split_env_files() {
       }
       print $0 >> conda_file
     }
-  ' conda_file="$CONDA_ENV_FILE" pip_file="$PIP_REQUIREMENTS_FILE" "$ENV_FILE"
+  ' conda_file="$CONDA_ENV_FILE" pip_file="$PIP_REQUIREMENTS_FILE" "$ENV_FILE" \
+    2>>"$INSTALL_ERR_LOG"
 }
 
 copy_bundled_micromamba() {
@@ -369,15 +377,14 @@ copy_bundled_micromamba() {
   bundled_asset="$BOOTSTRAP_DIR/$asset_name"
 
   require_file "$bundled_asset" "bundled Micromamba asset" || return 1
-  log "Copying bundled Micromamba from $bundled_asset"
-  install -m 0755 "$bundled_asset" "$MICROMAMBA_BIN"
-  chmod 0755 "$MICROMAMBA_BIN"
+  run_install_command install -m 0755 "$bundled_asset" "$MICROMAMBA_BIN" || return 1
   clear_execution_attributes "$MICROMAMBA_BIN"
   require_file "$MICROMAMBA_BIN" "copied Micromamba binary" || return 1
   run_install_command "$MICROMAMBA_BIN" --version || return 1
 }
 
 validate_environment() {
+  local expected_version="$1"
   local environment_architecture platform qtwebengine_description qtwebengine_process
 
   if [[ ! -x "$ENV_PYTHON" ]]; then
@@ -396,7 +403,8 @@ validate_environment() {
   fi
 
   configure_private_environment
-  run_install_command "$ENV_PYTHON" -c "from robert.gui_easyrob.easyrob_launcher import main" || return 1
+  run_install_command "$ENV_PYTHON" -I "$SHARED_DIR/validate_runtime.py" "$expected_version" \
+    robert.gui_easyrob.easyrob_launcher || return 1
 
   qtwebengine_process="$(find "$ENV_PREFIX" -name QtWebEngineProcess -print -quit 2>/dev/null || true)"
   if [[ -z "$qtwebengine_process" ]]; then
@@ -413,21 +421,27 @@ validate_environment() {
 }
 
 remove_previous_runtime() {
-  log "Removing previous EasyRob runtime directories"
-  rm -rf "$ENV_PREFIX" "$MAMBA_ROOT_PREFIX"
+  log "Removing the previous EasyRob environment" || return 1
+  rm -rf "$ENV_PREFIX" 2>>"$INSTALL_ERR_LOG" || return 1
+  if [[ "$install_reason" == "architecture_mismatch" ]]; then
+    log "Removing the Micromamba cache for the previous architecture" || return 1
+    rm -rf "$MAMBA_ROOT_PREFIX" 2>>"$INSTALL_ERR_LOG" || return 1
+  fi
 }
 
 install_runtime() {
   local platform machine_arch macos_version
 
-  ensure_directories
-  write_workspace_readme
-  write_uninstallers
+  if [[ -z "$current_version" ]]; then
+    echo "The installer does not specify the expected ROBERT version." >>"$INSTALL_ERR_LOG"
+    return 1
+  fi
+
   validate_macos_version || return 1
   require_file "$ENV_FILE" "shared environment file" || return 1
 
   platform="$(detect_micromamba_platform)" || return 1
-  machine_arch="$(uname -m)"
+  machine_arch="$(uname -m)" || return 1
   macos_version="$(sw_vers -productVersion 2>/dev/null || true)"
 
   log "Preparing EasyRob runtime at $APP_SUPPORT_DIR"
@@ -437,54 +451,49 @@ install_runtime() {
   log "Micromamba platform: $platform"
 
   update_notice 1 "Creating application folders."
-  ensure_directories
-  write_workspace_readme
-  write_uninstallers
+  write_workspace_readme || return 1
 
   update_notice 2 "Copying bundled Micromamba."
   copy_bundled_micromamba || return 1
 
   update_notice 3 "Preparing the private environment definition."
-  prepare_split_env_files
+  prepare_split_env_files || return 1
 
   update_notice 4 "Cleaning the previous private runtime."
-  remove_previous_runtime
-  mkdir -p "$MAMBA_ROOT_PREFIX"
+  rm -f "$INSTALLED_VERSION_FILE" "$INSTALLED_BUNDLE_ID_FILE" || return 1
+  remove_previous_runtime || return 1
+  mkdir -p "$MAMBA_ROOT_PREFIX" 2>>"$INSTALL_ERR_LOG" || return 1
 
   update_notice 5 "Creating the private EasyRob environment."
   export MAMBA_ROOT_PREFIX
   export CONDA_SUBDIR="$platform"
+  export PYTHONNOUSERSITE=1
   run_environment_create_with_retry || return 1
-  clear_execution_attributes "$ENV_PREFIX"
-
-  update_notice 6 "Installing the macOS Python application launcher."
-  run_install_command "$MICROMAMBA_BIN" install -y -p "$ENV_PREFIX" python.app || return 1
-  clear_execution_attributes "$ENV_PREFIX"
 
   if [[ -s "$PIP_REQUIREMENTS_FILE" ]]; then
     update_notice 6 "Installing Python packages."
-    configure_build_environment
+    configure_build_environment || return 1
     run_install_command "$ENV_PYTHON" -m pip install -r "$PIP_REQUIREMENTS_FILE" || return 1
-    clear_execution_attributes "$ENV_PREFIX"
   fi
 
   shopt -s nullglob
   local robert_wheels=("$SHARED_DIR"/assets/robert-*.whl)
   shopt -u nullglob
-  if (( ${#robert_wheels[@]} != 1 )); then
-    echo "Expected one bundled ROBERT wheel in $SHARED_DIR/assets, found ${#robert_wheels[@]}" >>"$INSTALL_ERR_LOG"
+  if (( ${#robert_wheels[@]} > 1 )); then
+    echo "Expected at most one bundled ROBERT wheel in $SHARED_DIR/assets, found ${#robert_wheels[@]}" >>"$INSTALL_ERR_LOG"
     return 1
   fi
-  update_notice 6 "Installing bundled ROBERT."
-  run_install_command "$ENV_PYTHON" -m pip install --no-cache-dir "${robert_wheels[0]}" || return 1
-  clear_execution_attributes "$ENV_PREFIX"
-
-  update_notice 6 "Validating the installed runtime."
-  validate_environment || return 1
-
-  if [[ -f "$VERSION_FILE" ]]; then
-    tr -d '\r\n' < "$VERSION_FILE" > "$INSTALLED_VERSION_FILE"
+  if (( ${#robert_wheels[@]} == 1 )); then
+    update_notice 6 "Installing bundled ROBERT."
+    run_install_command "$ENV_PYTHON" -m pip install --no-cache-dir "${robert_wheels[0]}" || return 1
   fi
+
+  clear_execution_attributes "$ENV_PREFIX"
+  update_notice 6 "Validating the installed runtime."
+  validate_environment "$current_version" || return 1
+
+  printf '%s' "$current_version" > "$INSTALLED_VERSION_FILE" || return 1
+  printf '%s\n' "$current_bundle_identity" > "$INSTALLED_BUNDLE_ID_FILE"
 }
 
 launch_easyrob() {
@@ -507,7 +516,7 @@ launch_easyrob() {
   fi
 
   configure_private_environment
-  cd "$WORK_DIR"
+  cd "$WORK_DIR" || return 1
   release_launch_lock "$LOCK_DIR"
   trap - EXIT
   exec "$launcher_python" -c "from robert.gui_easyrob.easyrob_launcher import main; raise SystemExit(main() or 0)" \
@@ -515,13 +524,13 @@ launch_easyrob() {
 }
 
 ensure_directories
-write_uninstallers
 
 if ! acquire_launch_lock "$LOCK_DIR"; then
   osascript -e 'display notification "EasyRob is already starting..." with title "EasyRob"' >/dev/null 2>&1 || true
   exit 0
 fi
 trap cleanup EXIT
+write_uninstallers
 
 current_version=""
 if [[ -f "$VERSION_FILE" ]]; then
@@ -531,6 +540,15 @@ fi
 installed_version=""
 if [[ -f "$INSTALLED_VERSION_FILE" ]]; then
   installed_version="$(tr -d '\r\n' < "$INSTALLED_VERSION_FILE")"
+fi
+
+current_bundle_identity="$(stat -f '%d:%i' "$APP_BUNDLE_PATH")" || {
+  show_error_dialog "EasyRob could not identify its app bundle at $APP_BUNDLE_PATH."
+  exit 1
+}
+installed_bundle_identity=""
+if [[ -f "$INSTALLED_BUNDLE_ID_FILE" ]]; then
+  installed_bundle_identity="$(tr -d '\r\n' < "$INSTALLED_BUNDLE_ID_FILE")"
 fi
 
 has_existing_install=0
@@ -545,6 +563,10 @@ if [[ ! -x "$MICROMAMBA_BIN" || ! -d "$ENV_PREFIX" || ! -x "$ENV_PYTHON" ]]; the
   if [[ "$has_existing_install" == "1" ]]; then
     install_reason="repair"
   fi
+fi
+if [[ "$has_existing_install" == "1" && "$current_bundle_identity" != "$installed_bundle_identity" && "$need_install" == "0" ]]; then
+  need_install=1
+  install_reason="reinstall"
 fi
 if [[ "$has_existing_install" == "1" && -n "$current_version" && "$current_version" != "$installed_version" ]]; then
   need_install=1
@@ -571,6 +593,9 @@ if [[ "$need_install" == "1" ]]; then
   if [[ "$install_reason" == "update" ]]; then
     install_notice="EasyRob found an existing installation and needs to update its private runtime.\n\nInstalled version: ${installed_version:-unknown}\nNew version: ${current_version:-unknown}\n\nThis may take a few minutes.\n\nThe app will work only inside this workspace on macOS:\n$WORK_DIR"
     install_success_message="EasyRob finished updating successfully.\n\nPlease open EasyRob again to start the application.\n\nWorkspace:\n$WORK_DIR"
+  elif [[ "$install_reason" == "reinstall" ]]; then
+    install_notice="EasyRob.app was replaced. Its private runtime will be rebuilt while the workspace is kept.\n\nThis may take a few minutes.\n\nWorkspace:\n$WORK_DIR"
+    install_success_message="EasyRob finished reinstalling successfully.\n\nPlease open EasyRob again to start the application.\n\nWorkspace:\n$WORK_DIR"
   elif [[ "$install_reason" == "repair" ]]; then
     install_notice="EasyRob found an existing installation, but its private runtime is incomplete or damaged.\n\nEasyRob will repair the private runtime now. This may take a few minutes.\n\nThe app will work only inside this workspace on macOS:\n$WORK_DIR"
     install_success_message="EasyRob finished repairing successfully.\n\nPlease open EasyRob again to start the application.\n\nWorkspace:\n$WORK_DIR"
@@ -584,7 +609,7 @@ if [[ "$need_install" == "1" ]]; then
   start_notice "$install_notice"
   log "Install reason: $install_reason"
   if ! install_runtime; then
-    show_error_dialog "EasyRob installation failed. Check the logs in ~/Library/Application Support/EasyRob/logs."
+    show_error_dialog "EasyRob installation failed. Check the logs in ~/Library/ApplicationSupport/EasyRob/logs."
     exit 1
   fi
   stop_notice
@@ -598,6 +623,6 @@ start_notice "EasyRob is opening...\n\nPlease wait.\n\nThe first launch may take
 sleep 0.5
 schedule_notice_stop "$NOTICE_PID" 6
 if ! launch_easyrob; then
-  show_error_dialog "EasyRob could not start. Check the logs in ~/Library/Application Support/EasyRob/logs."
+  show_error_dialog "EasyRob could not start. Check the logs in ~/Library/ApplicationSupport/EasyRob/logs."
   exit 1
 fi

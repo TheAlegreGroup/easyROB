@@ -1,6 +1,7 @@
 # 🚀 easyROB
 
-**EasyRob** provides simple desktop installers that prepare and launch a fully private runtime environment for the application.
+**EasyRob** and **CheckML** have separate desktop installers. Each prepares and
+launches its own private runtime environment.
 
 <p align="center">
   <img src="docs/assets/easyROB_logo.png" width="180" alt="EasyRob Logo">
@@ -8,18 +9,14 @@
 
 ---
 
-## 📦 Download EasyRob
+## 📦 Downloads and local builds
 
-Latest version: `v2.2.0`
-
-| Platform   | Package             | Download                                                                                                                                                                   |
-| ---------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 💻 Windows | `easyrob-2.2.0.exe` | [![Download Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge\&logo=windows)](../../releases/latest/download/easyrob-2.2.0.exe)            |
-| 🐧 Linux   | `easyrob-2.2.0.deb` | [![Download Linux](https://img.shields.io/badge/Download-Linux-FCC624?style=for-the-badge\&logo=linux\&logoColor=black)](../../releases/latest/download/easyrob-2.2.0.deb) |
-| 🍎 macOS   | `easyrob-2.2.0.dmg` | [![Download macOS](https://img.shields.io/badge/Download-macOS-000000?style=for-the-badge\&logo=apple)](../../releases/latest/download/easyrob-2.2.0.dmg)                  |
+Download EasyRob for your operating system from the
+[latest GitHub release](https://github.com/MiguelMartzFdez/EasyRob/releases/latest).
+To build EasyRob or CheckML locally, see [Building Packages](#-building-packages).
 
 > [!TIP]
-> Before installing EasyRob, we recommend reading the instructions for your operating system below. You'll find installation and uninstallation steps, along with platform-specific recommendations.
+> Before installing either application, read the instructions for your operating system below.
 
 ---
 
@@ -31,96 +28,115 @@ Latest version: `v2.2.0`
 
 ## 💻 Windows
 
-1. Download `easyrob-2.2.0.exe`.
+1. Download or build the Windows `.exe` for your application.
 2. Double-click the installer.
-3. If **Windows protected your PC** appears:
-
-   * Click **More info**.
-   * Click **Run anyway**.
-4. Follow the installation wizard.
-5. Launch **easyROB** from:
+3. Follow the installation wizard.
+4. Launch **EasyRob** or **CheckML** from:
 
    * the **Start Menu**
    * **Windows Search**
    * or the **Desktop shortcut** (if selected during installation)
 
+If Windows blocks a downloaded installer, verify its source and obtain a signed
+build from the maintainers. See the [Windows signing instructions](docs/packaging-windows.md#signed-distribution-builds).
+
 ### Uninstall
 
-easyROB can be removed like any other Windows application:
+Each application can be removed like any other Windows application:
 
 1. Open **Settings** → **Apps** → **Installed apps** (or **Apps & features** on older Windows versions).
-2. Select **easyROB**.
+2. Select **EasyRob** or **CheckML**.
 3. Click **Uninstall** and follow the prompts.
 
 ---
 
 ## 🍎 macOS
 
-1. Download `easyrob-2.2.0.dmg`.
+1. Download or build the macOS `.dmg` for your application.
 2. Open the downloaded disk image.
-3. Drag **EasyRob.app** into the **Applications** folder.
-4. Open **EasyRob**.
+3. Drag **EasyRob.app** or **CheckML.app** into the **Applications** folder.
+4. Open the installed application to create its private runtime. When setup
+   finishes, open it again to launch the GUI.
 
-If macOS reports that **EasyRob** is from an unidentified developer:
-
-1. Click **Done** (do **not** move the application to the Trash).
-2. Open the **Applications** folder.
-3. Right-click **EasyRob.app** and select **Open**.
-4. Click **Open** in the confirmation dialog.
+If Gatekeeper blocks the downloaded app, obtain a Developer ID-signed and
+notarized build from the maintainers. See the [macOS signing instructions](docs/packaging-macos.md#signing).
 
 > **Important**
 >
-> Due to macOS sandbox permissions, it is recommended to work inside the **workspace** folder automatically created by EasyRob.
+> Work inside the application's private **workspace** folder, created under
+> `~/Library/ApplicationSupport/EasyRob` or
+> `~/Library/ApplicationSupport/CheckML`.
 
 ### Uninstall
 
-To completely remove EasyRob:
+To remove either application's private runtime, use its generated uninstaller:
 
 ```bash
 bash "$HOME/Library/ApplicationSupport/EasyRob/uninstall_easyrob.sh"
+bash "$HOME/Library/ApplicationSupport/CheckML/uninstall_checkml.sh"
 ```
+
+Run only the command for the application you want to remove.
 
 ---
 
 ## 🐧 Linux (Ubuntu / Debian)
 
-1. Download `easyrob-2.2.0.deb`.
+1. Download or build the Linux `.deb` for your application.
 2. Double-click the package.
 3. If your system warns that the package is provided by a third party, click **Install**.
-4. Launch **easyROB** from:
+4. Launch **EasyRob** or **CheckML** from:
 
    * the **Applications menu**
    * the **Desktop shortcut** (if available)
 
 > **Note**
 >
-> Ubuntu may display a warning because the package is distributed outside the official repositories. If you downloaded it from the official GitHub Releases page, it is safe to continue.
+> Ubuntu may warn that the package comes from outside its official repositories.
+> Install packages only from a source you trust.
 
 ### Install or update from the terminal
 
 ```bash
-sudo dpkg -i easyrob-2.2.0.deb
+sudo dpkg -i ./easyrob-VERSION.deb
+sudo dpkg -i ./checkml-VERSION.deb
 ```
+
+Run the command for your application and use the version in your local filename.
 
 ### Uninstall
 
 ```bash
 easyrob --uninstall
+checkml --uninstall
 ```
+
+Run only the command for the application you want to remove.
+
+These Linux commands remove the system package and preserve your user files.
+To delete an application's private runtime and user data as well, run
+`easyrob --uninstall-user-data` or `checkml --uninstall-user-data` before
+removing the corresponding package.
 
 ---
 
 # ⚡ Runtime Behavior
 
-EasyRob manages everything automatically.
+EasyRob and CheckML manage their own runtimes automatically.
+
+Reinstalling either Windows installer rebuilds that application's private
+Python environment. On Linux, reinstall the selected `.deb` with `sudo dpkg -i`
+and open the application to rebuild its runtime. On macOS, replace the existing
+`.app` in Applications and open it to rebuild the runtime. The applications'
+workspaces are preserved.
 
 ✅ No Python installation required
 
 ✅ No Conda installation required
 
-✅ Fully isolated runtime
+✅ Separate runtime for each application
 
-⏳ Initial installation may take a few minutes
+⏳ Initial setup downloads dependencies and may take a few minutes
 
 ⏳ First launch may be slower while the environment is prepared
 
@@ -132,13 +148,17 @@ EasyRob manages everything automatically.
 
 ## 📍 Source of Truth
 
-Shared dependencies are defined in:
+Update `robert==...` in [requirements-robert.txt](packaging/shared/requirements-robert.txt)
+after publishing a ROBERT release to PyPI. That pin determines the installed
+ROBERT version, package metadata, and filenames for both applications.
+Each application's other dependencies live in its environment template.
 
 ```text
-packaging/shared/env.yaml
+packaging/shared/env_robert.yaml
+packaging/shared/env_checkml.yaml
 ```
 
-When dependencies change, update this file first.
+The build commands below produce separate EasyRob and CheckML installers.
 
 ---
 
@@ -161,9 +181,12 @@ EasyRob/
 
 | Platform   | Output                               |
 | ---------- | ------------------------------------ |
-| 🪟 Windows | `dist/windows/easyrob-<VERSION>.exe` |
-| 🐧 Linux   | `dist/linux/easyrob-<VERSION>.deb`   |
-| 🍎 macOS   | `dist/macos/easyrob-<VERSION>.dmg`   |
+| 🪟 Windows | `dist/windows/easyrob-<VERSION>.exe`, `checkml-<VERSION>.exe` |
+| 🐧 Linux   | `dist/linux/easyrob-<VERSION>.deb`, `checkml-<VERSION>.deb`   |
+| 🍎 macOS   | `dist/macos/easyrob-<VERSION>.dmg`, `checkml-<VERSION>.dmg`   |
+
+`dist/` contains local build outputs and is ignored by Git. Attach installers
+to a GitHub release when distributing them.
 
 ---
 
@@ -176,14 +199,17 @@ Each installer is generated on its own operating system.
 | `easyrob-<VERSION>.exe` | Windows    |
 | `easyrob-<VERSION>.deb` | Linux      |
 | `easyrob-<VERSION>.dmg` | macOS      |
+| `checkml-<VERSION>.exe` | Windows    |
+| `checkml-<VERSION>.deb` | Linux      |
+| `checkml-<VERSION>.dmg` | macOS      |
 
-You do **not** build all three final artifacts from Windows.
+Build the two artifacts for each platform on that platform's host.
 
-What is shared across all of them is:
-
-* `packaging/shared/env.yaml`
-* the same repository
-* the same packaging structure
+Normal installers install the pinned ROBERT release from PyPI during setup.
+For local wheel testing, pass `-TestWheel` on Windows or `--test-wheel` on Linux
+and macOS. Test builds require a wheel that matches the shared pin and install
+it after creating the rest of the environment. See the
+[local wheel instructions](packaging/shared/README.md#local-wheel-testing).
 
 ---
 
@@ -199,6 +225,8 @@ powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1
 
 * Windows
 * Inno Setup 6 or 7
+* Python 3
+* `packaging/windows/assets/CheckML_icon.ico`
 * `packaging/windows/assets/micromamba-win-64.exe`
 
 ---
@@ -207,7 +235,7 @@ powershell -ExecutionPolicy Bypass -File .\packaging\windows\build.ps1
 
 ```bash
 chmod +x packaging/linux/build-deb.sh
-./packaging/linux/build-deb.sh
+./packaging/linux/build-deb.sh all
 ```
 
 ### Requirements
@@ -217,6 +245,7 @@ chmod +x packaging/linux/build-deb.sh
 * `install`
 * `grep`
 * `sed`
+* Python 3
 * `packaging/linux/assets/micromamba-linux-64`
 
 ---
@@ -225,28 +254,32 @@ chmod +x packaging/linux/build-deb.sh
 
 ```bash
 chmod +x packaging/macos/build.sh
-./packaging/macos/build.sh
+./packaging/macos/build.sh all
 ```
 
 ### Requirements
 
 * A real Mac
-* macOS 11 Big Sur or newer
+* macOS 12 Monterey or newer
 * `rsync`
 * `hdiutil`
 * `codesign`
 * `grep`
 * `sed`
+* Python 3
+* `packaging/macos/assets/easyrob.icns` and `checkml.icns`
+* both `packaging/macos/assets/micromamba-osx-*` binaries
 
 ### Output
 
 This build creates:
 
 * `dist/macos/easyrob-<VERSION>.dmg`
+* `dist/macos/checkml-<VERSION>.dmg`
 
 ---
 
-# 🔄 Updating EasyRob
+# 🔄 Updating EasyRob and CheckML
 
 ## Only Packaging Changes
 
@@ -259,20 +292,14 @@ packaging/macos/
 docs/
 ```
 
-No dependency rebuild required.
+Rebuild the installer for each affected platform.
 
 ---
 
 ## Dependency Changes
 
-1. Edit:
-
-```text
-packaging/shared/env.yaml
-```
-
-2. Rebuild the installer/package.
-
+1. Update the shared requirement for a new ROBERT release, or the application's environment template for other dependency changes.
+2. Rebuild the installers.
 3. Test on a clean machine.
 
 ---

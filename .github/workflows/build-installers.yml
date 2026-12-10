@@ -1,0 +1,94 @@
+name: Build desktop installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      robert_version:
+        description: ROBERT version on PyPI (defaults to the repository pin)
+        type: string
+        required: false
+  pull_request:
+    paths:
+      - .github/workflows/build-installers.yml
+      - packaging/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }} installers
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-2025
+            extension: exe
+          - platform: linux
+            runner: ubuntu-24.04
+            extension: deb
+          - platform: macos
+            runner: macos-15
+            extension: dmg
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Set the ROBERT version for this build
+        id: version
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.robert_version }}
+        run: |
+          if [[ -n "$REQUESTED_VERSION" ]]; then
+            printf 'robert==%s\n' "$REQUESTED_VERSION" > packaging/shared/requirements-robert.txt
+          fi
+          version="$(python packaging/shared/release_version.py)"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build Windows installers
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: ./packaging/windows/build.ps1
+
+      - name: Build Linux installers
+        if: matrix.platform == 'linux'
+        run: bash packaging/linux/build-deb.sh all
+
+      - name: Build macOS disk images
+        if: matrix.platform == 'macos'
+        run: bash packaging/macos/build.sh all
+
+      - name: Verify that both installers were built
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EXTENSION: ${{ matrix.extension }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for app in easyrob checkml; do
+            installer="dist/$PLATFORM/$app-$VERSION.$EXTENSION"
+            if [[ ! -s "$installer" ]]; then
+              echo "Missing or empty installer: $installer" >&2
+              exit 1
+            fi
+          done
+
+      - name: Upload installers
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: installers-${{ matrix.platform }}-${{ steps.version.outputs.version }}
+          path: |
+            dist/${{ matrix.platform }}/easyrob-${{ steps.version.outputs.version }}.${{ matrix.extension }}
+            dist/${{ matrix.platform }}/checkml-${{ steps.version.outputs.version }}.${{ matrix.extension }}
+          if-no-files-found: error
+          overwrite: true

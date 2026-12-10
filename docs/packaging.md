@@ -72,6 +72,22 @@ and bundle a local wheel whose version matches the shared requirement.
 The `dist/` directory is ignored by Git. To distribute a build, attach it to a
 GitHub release.
 
+## Build on GitHub Actions
+
+Pull requests that change the installer workflow or files under `packaging/`
+build both applications on Windows, Linux, and macOS. Download each platform's
+pair of installers from the run's **Artifacts** section.
+
+Once the workflow is on the default branch, open **Actions → Build desktop
+installers → Run workflow** to build on demand. Leave `robert_version` blank to
+use the pin from the selected branch, or enter an exact PyPI version such as
+`2.2.0` to override the pin in the runner's checkout. Choose a ROBERT version
+already published to PyPI so that the installers can set up their runtimes.
+
+The workflow produces test artifacts. Windows installers are unsigned, and
+macOS disk images are not notarized. GitHub Releases and Hugging Face deployment
+are separate from this build.
+
 ## Reinstallation
 
 Reinstalling a Windows installer recreates its private runtime during setup.
